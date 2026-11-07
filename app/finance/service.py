@@ -50,13 +50,10 @@ class FinanceService:
         self.store = store
         self.sheet_reader = sheet_reader
 
-    def response(self, period: FinancePeriod, detailed: bool = False) -> str:
+    def response(self, period: FinancePeriod, detailed: bool = False) -> str | None:
         snapshot = self.store.get_snapshot(period)
         if snapshot is None:
-            return (
-                "Finance data is not synchronized for this period. "
-                "Run `/sincronizar` first."
-            )
+            return None
 
         summary_values = snapshot.summary_rows
         detail_values = snapshot.detail_rows

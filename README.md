@@ -27,6 +27,10 @@ uv sync
 uv run python main.py
 ```
 
+`/dindin` automatically requests a Dindin import when the current month has no
+saved snapshot, then returns the financial report.
+Existing snapshots are returned immediately. Use `/sincronizar` to refresh them.
+
 Financial imports are owned by Dindin. The `/sincronizar` command requests
 an import from Dindin and confirms success only after the database transaction
 commits. On a timeout, completion is unconfirmed; inspect the last sync timestamp
@@ -70,36 +74,23 @@ Stop:
 sudo docker compose down
 ```
 
-## Cutover from systemd
+## Remove the legacy systemd deployment
 
-Replace `house-bot.service` with your actual unit name if different.
-
-1. Stop/disable old host process:
-
-```bash
-sudo systemctl stop house-bot.service
-sudo systemctl disable house-bot.service
-```
-
-2. Start Docker service:
+Docker runs the bot on userver. The legacy unit is `discord-house-bot.service`.
+Remove that unit to prevent a second bot process and scheduler from starting.
 
 ```bash
-sudo docker compose up -d --build --force-recreate
-sudo docker compose logs -f house-bot
+sudo systemctl disable --now discord-house-bot.service
+sudo cp /etc/systemd/system/discord-house-bot.service /root/discord-house-bot.service.bak
+sudo rm /etc/systemd/system/discord-house-bot.service
+sudo systemctl daemon-reload
 ```
 
-3. Validate in Discord (`/help` or `/lista`) before considering cutover complete.
-
-## Rollback to systemd
-
-1. Stop Docker service:
+Confirm that the unit is absent and the Docker bot is running:
 
 ```bash
-sudo docker compose down
+systemctl status discord-house-bot.service
+sudo docker compose ps house-bot
 ```
 
-2. Re-enable previous systemd unit:
-
-```bash
-sudo systemctl enable --now house-bot.service
-```
+The unit status command reports that the service cannot be found.

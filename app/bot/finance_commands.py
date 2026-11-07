@@ -16,22 +16,67 @@ logger = logging.getLogger(__name__)
 def register_finance_commands(
     bot: commands.Bot, finance_service: FinanceService, sync_client: FinanceSyncClient
 ) -> None:
+    async def synchronize_period(
+        interaction: discord.Interaction, period: FinancePeriod
+    ) -> str | None:
+        try:
+            return await asyncio.to_thread(sync_client.synchronize, period)
+        except SyncUnconfirmed:
+            await safe_followup_send(
+                interaction,
+                "Dindin did not confirm completion. The import may still finish; "
+                "check the last synchronization time before retrying.",
+            )
+            return None
+        except SyncInProgress:
+            await safe_followup_send(
+                interaction, "This period is already synchronizing. Try again shortly."
+            )
+            return None
+        except Exception:
+            logger.exception(
+                "Failed to synchronize finance data for %s/%s",
+                period.month,
+                period.year,
+            )
+            await safe_followup_send(
+                interaction,
+                f"Finance synchronization failed for {period.month}/{period.year}.",
+            )
+            return None
+
     async def send_finance_response(
         interaction: discord.Interaction,
         period: FinancePeriod | None = None,
         detailed: bool = False,
+        synchronize_missing: bool = False,
     ) -> None:
+        period = period or FinancePeriod.current()
         try:
-            message = await asyncio.to_thread(
-                finance_service.response, period or FinancePeriod.current(), detailed
-            )
+            message = await asyncio.to_thread(finance_service.response, period, detailed)
+            if message is None and synchronize_missing:
+                if await synchronize_period(interaction, period) is None:
+                    return
+                message = await asyncio.to_thread(
+                    finance_service.response, period, detailed
+                )
+                if message is None:
+                    message = "Finance data is still unavailable after synchronization."
         except Exception:
             logger.exception("Failed to build finance response")
             await safe_followup_send(
                 interaction, "An error occurred while reading finance data."
             )
             return
-        await safe_followup_send(interaction, message)
+        await safe_followup_send(
+            interaction,
+            message
+            if message is not None
+            else (
+                "Finance data is not synchronized for this period. "
+                "Run `/sincronizar` first."
+            ),
+        )
 
     @bot.tree.command(
         name="dindin",
@@ -42,7 +87,7 @@ def register_finance_commands(
     )
     async def dindin_command(interaction: discord.Interaction) -> None:
         if await safe_defer(interaction):
-            await send_finance_response(interaction)
+            await send_finance_response(interaction, synchronize_missing=True)
 
     @bot.tree.command(
         name="sincronizar",
@@ -61,30 +106,8 @@ def register_finance_commands(
             month=f"{month:02d}" if month is not None else current.month,
             year=f"{year:02d}" if year is not None else current.year,
         )
-        try:
-            synced_at = await asyncio.to_thread(sync_client.synchronize, period)
-        except SyncUnconfirmed:
-            await safe_followup_send(
-                interaction,
-                "Dindin did not confirm completion. The import may still finish; "
-                "check the last synchronization time before retrying.",
-            )
-            return
-        except SyncInProgress:
-            await safe_followup_send(
-                interaction, "This period is already synchronizing. Try again shortly."
-            )
-            return
-        except Exception:
-            logger.exception(
-                "Failed to synchronize finance data for %s/%s",
-                period.month,
-                period.year,
-            )
-            await safe_followup_send(
-                interaction,
-                f"Finance synchronization failed for {period.month}/{period.year}.",
-            )
+        synced_at = await synchronize_period(interaction, period)
+        if synced_at is None:
             return
         await safe_followup_send(
             interaction,
