@@ -1,11 +1,4 @@
-.env
-.venv
-.git
-.gitignore
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-credentials.json
-Pipfile
-Pipfile.lock
+*
+!Cargo.toml
+!Cargo.lock
+!src/

@@ -1,16 +1,15 @@
-FROM python:3.12-slim
+FROM rust:1.96-bookworm AS build
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    nice -n 15 cargo build -j 2 --locked --release --bin house-bot && cp target/release/house-bot /house-bot
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-RUN pip install --no-cache-dir uv
-
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
-
-COPY app ./app
-COPY main.py ./main.py
-
-CMD ["uv", "run", "python", "main.py"]
+COPY --from=build /house-bot /usr/local/bin/house-bot
+USER 1000:1000
+ENTRYPOINT ["house-bot"]

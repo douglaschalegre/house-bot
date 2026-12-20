@@ -14,3 +14,5 @@ tmp/
 
 credentials.json
 data/
+
+/target/

@@ -1,31 +1,38 @@
 # house-bot
 
-Discord bot to help manage house management data.
+Bot doméstico do Discord em Rust. Um único processo mantém a conexão com o
+gateway, registra oito comandos na guilda e envia o relatório financeiro no
+dia 5, à meia-noite em UTC−3. A feira e o Dindin usam o PostgreSQL existente.
+O bot cria e altera somente `shopping_state` e `shopping_items`.
 
-## Requirements
+## Configuração e desenvolvimento
 
-- Python 3.12
-- [uv](https://docs.astral.sh/uv/)
-- Docker Engine + Docker Compose plugin
+Use Rust estável com Cargo (edição 2024), compilador C, pkg-config e as
+bibliotecas de desenvolvimento do OpenSSL no Linux. O contêiner já inclui as
+dependências de execução.
 
-## Local Development with uv
+1. Copie `.env-example` para `.env`. Configure `DISCORD_TOKEN`, `DATABASE_URL`,
+   `OPENAI_API_KEY`, `DINDIN_URL` e `DINDIN_SYNC_TOKEN`. Mantenha habilitado o
+   **Message Content Intent** para o bot no Discord.
+2. Coloque a chave da conta de serviço Google em `credentials.json`. Localmente
+   é possível definir `GOOGLE_CREDENTIALS_PATH`. No Compose, o arquivo é montado
+   somente para leitura em `/app/credentials.json` e deve ser legível pelo UID 1000.
+3. Compile, teste e confira a configuração sem abrir conexões.
 
-1. Create `.env` from `.env-example` and fill values:
-   - `DISCORD_TOKEN`
-   - `OPENAI_API_KEY`
-   - `DATABASE_URL`
-2. Place `credentials.json` at the repository root.
-3. Install dependencies:
-
-```bash
-uv sync
+```sh
+cargo test --release --locked
+cargo build --release --locked
+./target/release/house-bot --check
 ```
 
-4. Run bot:
+O comando `--check` valida a configuração local e a chave de assinatura.
+A inicialização normal abre conexões reais e sincroniza os comandos.
+Execute `./target/release/house-bot` somente se a mesma identidade estiver livre.
+Nunca inicie uma segunda instância junto do contêiner.
 
-```bash
-uv run python main.py
-```
+O [teste de integração e benchmark](poc-rust/README.md) usa um PostgreSQL
+descartável e simula Discord, Google, Dindin e OpenAI. A referência Python
+fica em `poc-rust/python` para comparação. Ela não entra na imagem Docker.
 
 ## Conversa com o Dindin
 
@@ -109,70 +116,41 @@ enviam dados à OpenAI.
 
 Mensagens só de texto continuam adicionando um item por linha.
 
-`/dindin` automatically requests a Dindin import when the current month has no
-saved snapshot, then returns the financial report.
-Existing snapshots are returned immediately. Use `/sincronizar` to refresh them.
+## Leitura e sincronização financeira
 
-Financial imports are owned by Dindin. The `/sincronizar` command requests
-an import from Dindin and confirms success only after the database transaction
-commits. On a timeout, completion is unconfirmed; inspect the last sync timestamp
-before retrying. Dindin imports the current month at startup and hourly.
+`/dindin` consulta o mês atual. Se o mês ainda não existir, solicita uma única
+importação ao Dindin e relê o banco após a confirmação. `/detalhado` e
+`/historico` apenas consultam dados salvos. `/sincronizar` pede uma nova
+importação do período indicado ou do mês atual. Se o pedido expirar, confira
+a última sincronização antes de repetir. A importação ainda pode terminar.
 
-Configure these environment variables alongside the existing Discord and Google settings:
+Use em `DINDIN_SYNC_TOKEN` o valor de `DINDIN_FINANCE_SYNC_TOKEN` do Dindin.
+O relatório mensal lê a primeira aba de `Expenses MM/YY`, intervalo `M6:O8`,
+com permissões de leitura de metadados do Drive e do Google Sheets.
 
-- `DATABASE_URL`: the existing PostgreSQL connection, shared with Dindin.
-- `DINDIN_URL`: Dindin's private Tailscale HTTPS origin (no `/api` suffix).
-- `DINDIN_SYNC_TOKEN`: the service token configured as `DINDIN_FINANCE_SYNC_TOKEN` in Dindin.
+## Deploy com Docker Compose
 
-Dindin's `docs/finance-import-cutover.md` describes cutover and rollback. The bot no longer
-creates or writes financial tables. Its monthly report still reads the summary
-from Google Sheets, so Google credentials remain required.
+No userver, a troca é feita apenas depois de compilar e validar a nova imagem.
+A tag de reversão pressupõe que já exista um contêiner `house-bot`.
 
-## Docker Compose
-
-After pulling new commits on the server, rebuild and recreate the container:
-
-```bash
+```sh
 cd ~/house-bot
-git pull
-sudo docker compose up -d --build --force-recreate
-```
-
-Tail logs:
-
-```bash
-sudo docker compose logs -f house-bot
-```
-
-Restart without code changes:
-
-```bash
-sudo docker compose restart house-bot
-```
-
-Stop:
-
-```bash
-sudo docker compose down
-```
-
-## Remove the legacy systemd deployment
-
-Docker runs the bot on userver. The legacy unit is `discord-house-bot.service`.
-Remove that unit to prevent a second bot process and scheduler from starting.
-
-```bash
-sudo systemctl disable --now discord-house-bot.service
-sudo cp /etc/systemd/system/discord-house-bot.service /root/discord-house-bot.service.bak
-sudo rm /etc/systemd/system/discord-house-bot.service
-sudo systemctl daemon-reload
-```
-
-Confirm that the unit is absent and the Docker bot is running:
-
-```bash
-systemctl status discord-house-bot.service
+git pull --ff-only
+sudo docker compose config -q
+sudo docker image tag "$(sudo docker inspect -f '{{.Image}}' house-bot)" house-bot:previous
+sudo docker compose build house-bot
+sudo docker compose run --rm --no-deps house-bot --check
+sudo docker compose up -d --no-deps --no-build --force-recreate house-bot
 sudo docker compose ps house-bot
+sudo docker compose logs --tail=30 house-bot
 ```
 
-The unit status command reports that the service cannot be found.
+Confirme `Logged in as`, `Scheduler started` e `Synced 8 slash commands to guild`.
+Não há porta HTTP. Se o serviço falhar, restaure a imagem anterior com os
+comandos abaixo. O histórico da feira e os dados financeiros são compatíveis.
+Corrija ou reverta o código antes da próxima compilação.
+
+```sh
+sudo docker image tag house-bot:previous "$(sudo docker compose config --images house-bot)"
+sudo docker compose up -d --no-deps --no-build --force-recreate house-bot
+```

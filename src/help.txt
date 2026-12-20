@@ -1,0 +1,34 @@
+
+**Available Slash Commands:**
+
+`/dindin`
+Shows the current month's financial summary including salaries and contributions.
+
+`/detalhado`
+Shows a detailed view of the current month's finances, including all expenses.
+
+`/sincronizar month:<1-12> year:<0-99>`
+Synchronizes a finance period from Google Sheets to the local database.
+
+`/historico month:<1-12> year:<0-99>`
+Shows financial data for a specific month and year.
+Example: `/historico month:3 year:24` (for March 2024)
+
+**Shopping List Features:**
+- Add items by typing them in the shopping list channel
+- Each line will be treated as a separate item
+- Send a voice message or audio file in #feira to add items using natural language
+- The bot transcribes the audio and confirms the items it added
+- Bot messages are ignored
+
+`/lista`
+Shows the current shopping list.
+
+`/zerar`
+Starts a new shopping list while keeping history.
+
+`/ordenar`
+Organizes the shopping list using GPT-4.
+
+`/help`
+Shows this help message.

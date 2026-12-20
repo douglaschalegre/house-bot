@@ -24,10 +24,12 @@ Invoke `/ordenar` and capture its thinking state and `Sorted Shopping List` repl
 
 Invoke `/zerar`, assert the reply announces old ID plus one, then invoke `/lista` and assert it is empty with that new ID. Confirm old rows still exist. Invoke `/ordenar` on the empty list and expect the empty-list response with no OpenAI request. API-error coverage belongs to a boundary integration test unless an actual failure is observed.
 
+For audio, obtain approval for OpenAI calls. In the dedicated channel, send a test voice note with quantities and a negation. Check the reply and `/lista`. A caption must not become an item. An invalid second attachment must leave the database unchanged.
+
 ## Gotchas
 
 - Ordinary shopping additions have no confirmation reply; persistence plus `/lista` proves success.
 - Duplicates are permitted. Do not assume de-duplication.
-- `/lista` can initialize shopping state if missing, so it is not a strictly read-only doctor.
+- Startup can initialize shopping state. The list command only reads it.
 - `/ordenar` calls OpenAI with model `gpt-4` only when the list is nonempty.
 - Shared-list changes cannot be undone through an item-removal command. Reset preserves history and is not cleanup.

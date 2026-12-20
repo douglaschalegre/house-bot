@@ -5,36 +5,37 @@ description: Verify house-bot through real Discord messages and slash commands, 
 
 # Verify house-bot
 
-Status: draft, awaiting a live Discord proof. Creation on 2026-09-30 found missing DATABASE_URL, DINDIN_URL, and DINDIN_SYNC_TOKEN. Ten existing unittest tests passed. This is not evidence of a working Discord session. See `artifacts/verify-house-bot/creation/`.
+Status: draft, awaiting live Discord proof for the Rust bot. The historical Python checks under `artifacts/verify-house-bot/creation/` do not prove the current deployment.
 
-The primary user interface is Discord. There is no HTTP server, local CLI, or browser UI in this repo. `tests/` covers formatting, store ownership, lifecycle registration, and mocked Discord/Dindin boundaries. Those tests supplement a real Discord run; calling a registered callback directly is not a user-path proof.
+The primary interface is Discord. Run `cargo test --release --locked` for local checks. For a disposable PostgreSQL cluster and simulated services, follow `poc-rust/README.md` and run `poc-rust/verify.py`. These checks are partial integration evidence. A live proof requires an actual Discord interaction.
 
 ## Launch
 
-Run from the repository root. Python must be 3.12. Install the locked dependencies with `uv sync --locked`, then run:
+From the repository root, build Rust and validate the configuration offline.
 
 ```sh
 mkdir -p artifacts/verify-house-bot/run
-.venv/bin/python .agents/skills/verify-house-bot/scripts/preflight.py > artifacts/verify-house-bot/run/preflight.json
+cargo build --release --locked
+./target/release/house-bot --check > artifacts/verify-house-bot/run/preflight.log 2>&1
 ```
 
-If preflight exits nonzero, fix the named settings in the local environment or `.env` without printing values. Required settings are DISCORD_TOKEN, DATABASE_URL, OPENAI_API_KEY, DINDIN_URL, and DINDIN_SYNC_TOKEN. GOOGLE_CREDENTIALS_PATH defaults to `credentials.json` relative to the root. Google credentials remain required even for shopping because `create_bot` builds all clients at startup. Do not invent service credentials or point imports at an unrelated server.
+If preflight exits nonzero, fix the named settings in the local environment or `.env` without printing values. Required settings are DISCORD_TOKEN, DATABASE_URL, OPENAI_API_KEY, DINDIN_URL, and DINDIN_SYNC_TOKEN. GOOGLE_CREDENTIALS_PATH defaults to `credentials.json` relative to the root. Google credentials remain required even for shopping because the Rust process validates the signing key at startup. Do not invent service credentials or point imports at an unrelated server.
 
 Before connecting, establish whether the same bot is already running locally, in Docker, or on the server. Local process inspection cannot rule out a remote instance. Reuse an existing instance only when its deployed commit is known and it is the intended verification target. Do not stop a user-owned instance or start a second session with its token.
 
-The shopping channel is hardcoded as `1328396042689052682`, and the finance channel as `1328396082375295078` in `app/bot/__init__.py`. There are no channel override settings or dry-run flag. A different Discord token alone does not isolate these channels. Separate processes require distinct bot identities, test guild/channel configuration, databases, and Dindin services. Refuse concurrent drives of a shared instance.
+The shopping channel is hardcoded as `1328396042689052682`, and the finance channel as `1328396082375295078` in `src/lib.rs`. There are no channel override settings or dry-run flag. A different Discord token alone does not isolate these channels. Separate processes require distinct bot identities, test guild/channel configuration, databases, and Dindin services. Refuse concurrent drives of a shared instance.
 
 If no other instance owns this identity and these channels are appropriate for the run, launch in an owned terminal/exec session:
 
 ```sh
-uv run python main.py > artifacts/verify-house-bot/run/bot.log 2>&1
+./target/release/house-bot > artifacts/verify-house-bot/run/bot.log 2>&1
 ```
 
 Retain the terminal session ID so cleanup can interrupt exactly this process. Ready means all three log entries appear without a later traceback: `Logged in as`, `Scheduler started`, and `Synced 8 slash commands to guild`. A login alone is insufficient. Startup creates shopping tables and initializes shopping state in the configured database; it is not read-only. It also syncs guild commands. There is no listening HTTP port. Teardown is Ctrl-C in the terminal session you started.
 
 ## Doctor
 
-First run the executable preflight above. It reads local files and package metadata, prints only setting names and versions, and makes no network requests. It does not validate live credentials.
+First run the executable preflight above. It validates local files, settings and the Google signing key without network requests. It does not validate live credentials.
 
 For the read-only live doctor, inspect the owned session and its `bot.log`, confirm its checkout/deployed commit, and open the configured shopping channel in an authenticated Discord user session. Confirm the expected bot is present and `/help` is offered by that bot in the slash command picker. This observation sends no message. Require a recent successful guild-sync log and no disconnect/startup error before driving. If using an existing remote instance, obtain equivalent process/log/build evidence from its owner. Do not infer readiness from another bot's autocomplete entry.
 
@@ -64,6 +65,4 @@ Close only tabs created for verification. Leave a reused Discord session intact.
 
 ## Helpers
 
-`scripts/preflight.py` is executable. Invoke it with `.venv/bin/python .agents/skills/verify-house-bot/scripts/preflight.py` or directly from an activated Python 3.12 environment. Exit 0 means local prerequisites passed, exit 1 means they failed. It never launches the bot, connects to services, or writes app data. There are no process managers or test routes hidden in this skill.
-
-Use `/maintain-verification-skill` after app changes to audit the map and its instructions.
+`house-bot --check` validates local configuration only. Do not start a second gateway connection to validate a production token.
