@@ -1,0 +1,13 @@
+# Optional when Dindin and Housebot run on the same Docker host.
+services:
+  house-bot:
+    environment:
+      DINDIN_URL: http://dindin-web:8080
+    networks:
+      - default
+      - finance
+
+networks:
+  finance:
+    external: true
+    name: dindin_finance

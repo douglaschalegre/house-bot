@@ -48,6 +48,13 @@ OpenAI a pergunta, o contexto e os resultados das ferramentas, que podem incluir
 dados financeiros pessoais. Cada pergunta gera chamadas pagas com `gpt-4.1-mini`
 e permite até seis consultas MCP. A chave da OpenAI fica no Housebot.
 
+No userver, o Tailscale Serve recebe tráfego da tailnet. Para os contêineres
+no mesmo host, suba primeiro o gateway do Dindin e adicione ao `.env` do bot
+`COMPOSE_FILE=docker-compose.yml:docker-compose.dindin.yml`. O segundo arquivo
+conecta o bot à rede interna `dindin_finance` e define a origem do Dindin como
+`http://dindin-web:8080` dentro do contêiner, inclusive para `/sincronizar`.
+Mantenha a origem HTTPS em `DINDIN_URL` no arquivo para execuções fora do Docker.
+
 O agente consulta o PostgreSQL sincronizado. Para atualizar um mês ou importar
 um orçamento antigo, use `/sincronizar month:3 year:26` para março de 2026.
 O mês é o da planilha da fatura e pode incluir compras de outras datas.
