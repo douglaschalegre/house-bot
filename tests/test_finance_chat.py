@@ -108,51 +108,106 @@ class DiscordFinanceTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
         bot._connection.user = Obj(id=77)
+        self.state = bot._connection
         self.agent = AsyncMock()
         self.agent.answer.return_value = "R$ 20,00"
         register_finance_chat(bot, self.agent, 45)
         self.receive = bot.extra_events["on_message"][0]
 
-    def message(self, text, *, author=1, ref=None, channel=45, bot=False):
-        return Obj(
-            author=Obj(id=author, bot=bot),
-            content=text,
-            webhook_id=None,
-            channel=Obj(id=channel, typing=nullcontext),
-            reference=Obj(message_id=ref) if ref else None,
-            reply=AsyncMock(return_value=Obj(id=93)),
+    def message(
+        self,
+        text,
+        *,
+        author=1,
+        mentions=(),
+        channel=45,
+        ref=None,
+        parent_author=None,
+        message_id=90,
+        bot=False,
+    ):
+        # Exercise discord.py's real Message.reply, stopping at channel.send.
+        def user(uid, is_bot=False):
+            return {
+                "id": str(uid),
+                "username": "user",
+                "discriminator": "0",
+                "avatar": None,
+                "bot": is_bot,
+            }
+
+        data = {
+            "id": str(message_id),
+            "type": discord.MessageType.reply.value
+            if ref
+            else discord.MessageType.default.value,
+            "content": text,
+            "author": user(author, bot),
+            "mentions": [user(uid, uid == 77) for uid in mentions],
+        }
+        if ref:
+            data["message_reference"] = {
+                "message_id": str(ref),
+                "channel_id": str(channel),
+            }
+            if parent_author:
+                data["referenced_message"] = {
+                    "id": str(ref),
+                    "type": 0,
+                    "content": "Mensagem anterior",
+                    "author": user(parent_author, parent_author == 77),
+                }
+        target = Obj(
+            id=channel,
+            typing=nullcontext,
+            send=AsyncMock(return_value=Obj(id=message_id + 1)),
         )
+        return discord.Message(state=self.state, channel=target, data=data)
 
     def test_help_advertises_chat_only_when_configured(self):
-        self.assertNotIn("Dindin,", build_help_text())
+        self.assertNotIn("@house-bot", build_help_text())
         help_text = build_help_text(chat_enabled=True)
-        self.assertIn("Dindin,", help_text)
+        self.assertIn("@house-bot", help_text)
+        self.assertNotIn("Dindin,", help_text)
         self.assertLessEqual(len(help_text), 2000)
 
-    async def test_channel_and_trigger(self):
+    async def test_ignores_plain_text_other_users_and_wrong_channel(self):
         for msg in [
             self.message("Quanto?"),
-            self.message("Dindin, teste", bot=True),
-            self.message("<@77> oi", channel=1),
-            self.message("<@88> oi"),
+            self.message("Dindin, quanto gastamos?"),
+            self.message("@house-bot oi"),
+            self.message("`<@77>`"),
+            self.message("<@77> oi", author=88, bot=True, mentions=(77,)),
+            self.message("<@77> oi", channel=1, mentions=(77,)),
+            self.message("<@88> oi", mentions=(88,)),
+            self.message("E ontem?", ref=94, parent_author=2),
+            self.message("E ontem?", ref=95),
         ]:
             await self.receive(msg)
-            msg.reply.assert_not_awaited()
+            msg.channel.send.assert_not_awaited()
         self.agent.answer.assert_not_awaited()
-        msg = self.message("<@!77> Quanto?")
-        await self.receive(msg)
-        self.agent.answer.assert_awaited_once_with("Quanto?", [])
-        args = msg.reply.call_args.kwargs
-        self.assertFalse(args["mention_author"])
-        self.assertFalse(args["allowed_mentions"].everyone)
-        self.assertTrue(args["suppress_embeds"])
 
-    async def test_context_bound_to_author_and_reply_and_expires(self):
-        await self.receive(self.message("Dindin, Café?"))
-        await self.receive(self.message("E ontem?", author=2, ref=93))
-        await self.receive(self.message("E ontem?", ref=94))
-        self.assertEqual(self.agent.answer.await_count, 1)
-        await self.receive(self.message("E no débito?", ref=93))
+    async def test_mentions_anywhere_reply_to_the_invoking_message(self):
+        for text, question in [
+            ("<@!77>, Quanto?", "Quanto?"),
+            ("Quanto? <@77>", "Quanto?"),
+            ("Quanto <@77> foi?", "Quanto foi?"),
+        ]:
+            with self.subTest(text=text):
+                msg = self.message(text, mentions=(77,))
+                await self.receive(msg)
+                self.agent.answer.assert_awaited_with(question, [])
+                msg.channel.send.assert_awaited_once()
+                args = msg.channel.send.call_args.kwargs
+                self.assertIs(args["reference"], msg)
+                self.assertFalse(args["mention_author"])
+                self.assertFalse(args["allowed_mentions"].everyone)
+                self.assertTrue(args["suppress_embeds"])
+
+    async def test_reply_without_ping_keeps_only_own_recent_context(self):
+        await self.receive(self.message("<@77> Café?", mentions=(77,)))
+        followup = self.message("E no débito?", ref=91, parent_author=77, message_id=92)
+        await self.receive(followup)
         self.agent.answer.assert_awaited_with(
             "E no débito?",
             [
@@ -160,17 +215,36 @@ class DiscordFinanceTest(unittest.IsolatedAsyncioTestCase):
                 {"role": "assistant", "content": "R$ 20,00"},
             ],
         )
+        self.assertIs(followup.channel.send.call_args.kwargs["reference"], followup)
+
+        await self.receive(
+            self.message("Outra pergunta", author=2, ref=91, parent_author=77)
+        )
+        self.agent.answer.assert_awaited_with("Outra pergunta", [])
         with patch("app.bot.finance_chat.time", monotonic=lambda: float("inf")):
-            await self.receive(self.message("E ontem?", ref=93))
+            await self.receive(self.message("E ontem?", ref=91, parent_author=77))
+        self.agent.answer.assert_awaited_with("E ontem?", [])
+
+    async def test_reply_to_bot_without_history_starts_new_question(self):
+        msg = self.message("Quanto foi?", ref=20, parent_author=77)
+        await self.receive(msg)
+        self.agent.answer.assert_awaited_once_with("Quanto foi?", [])
+        self.assertIs(msg.channel.send.call_args.kwargs["reference"], msg)
+
+    async def test_known_answer_id_works_when_discord_omits_parent(self):
+        await self.receive(self.message("<@77> Café?", mentions=(77,)))
+        await self.receive(self.message("E ontem?", ref=91, message_id=92))
         self.assertEqual(self.agent.answer.await_count, 2)
+        self.assertEqual(self.agent.answer.call_args.args[1][0]["content"], "Café?")
 
     async def test_failure_is_generic_and_conversation_recovers(self):
         self.agent.answer.side_effect = [TimeoutError("secret"), "a" * 2500]
-        first = self.message("Dindin, teste")
+        first = self.message("<@77> teste", mentions=(77,))
         with self.assertLogs("app.bot.finance_chat") as logs:
             await self.receive(first)
-        self.assertNotIn("secret", str(logs.output) + str(first.reply.call_args))
-        second = self.message("Dindin, outra")
+        self.assertIs(first.channel.send.call_args.kwargs["reference"], first)
+        self.assertNotIn("secret", str(logs.output) + str(first.channel.send.call_args))
+        second = self.message("<@77> outra", mentions=(77,))
         await self.receive(second)
-        self.assertLessEqual(len(second.reply.call_args.args[0]), 2000)
+        self.assertLessEqual(len(second.channel.send.call_args.args[0]), 2000)
         self.assertEqual(self.agent.answer.await_count, 2)

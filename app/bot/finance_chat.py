@@ -32,14 +32,21 @@ def register_finance_chat(
         for key, (expires, _) in list(conversations.items()):
             if expires <= now:
                 del conversations[key]
-        reference = message.reference.message_id if message.reference else None
-        previous = conversations.get((user_id, reference))
-        prefix = re.match(
-            rf"^(?:<@!?{bot.user.id}>|dindin\b)[\s,:]*", message.content, re.I
-        )
-        if not previous and not prefix:
+        bot_id = bot.user.id
+        mentioned = any(user.id == bot_id for user in message.mentions)
+        previous = None
+        reply_to_bot = False
+        if message.type is discord.MessageType.reply and message.reference:
+            ref = message.reference
+            previous = conversations.get((user_id, ref.message_id))
+            # A Discord reply can have the ping disabled, or outlive our context.
+            parent = ref.resolved or ref.cached_message
+            reply_to_bot = (
+                isinstance(parent, discord.Message) and parent.author.id == bot_id
+            )
+        if not (mentioned or reply_to_bot or previous):
             return
-        question = message.content[prefix.end() if prefix else 0 :].strip()
+        question = re.sub(rf"<@!?{bot_id}>[,:]?\s*", "", message.content).strip()
         options = {
             "mention_author": False,
             "allowed_mentions": discord.AllowedMentions.none(),

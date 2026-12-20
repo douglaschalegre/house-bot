@@ -22,7 +22,6 @@ from app.bot.lifecycle import register_lifecycle
 from app.bot.shopping_commands import register_shopping_commands
 
 if TYPE_CHECKING:
-    from app.finance.store import FinanceStore
     from app.shopping.store import ShoppingStore
 
 
@@ -156,7 +155,7 @@ Shows this help message.
     if chat_enabled:
         text += """
 **Conversa no canal de finanças**
-Escreva `Dindin, quanto gastamos com assinaturas este mês?` ou mencione o bot.
-Responda à mensagem em até 15 minutos para continuar. A consulta usa a OpenAI.
+Mencione o bot com `@house-bot` ou use **Responder** em uma mensagem dele.
+Para manter o contexto, responda ao bot em até 15 minutos. A consulta usa a OpenAI.
 """
     return text

@@ -29,15 +29,17 @@ uv run python main.py
 
 ## Conversa com o Dindin
 
-No canal de finanças, comece com `Dindin,` ou mencione o bot.
+No canal de finanças, mencione o bot selecionando `@house-bot` no Discord
+ou use **Responder** em uma mensagem dele. Escrever “Dindin” sozinho não ativa o agente.
 
-- “Dindin, quanto gastamos com assinaturas este mês?”
-- “Dindin, compare os gastos por categoria de julho a novembro de 2026.”
-- “Dindin, quais foram as cinco maiores compras no crédito em dezembro?”
+- “@house-bot quanto gastamos com assinaturas este mês?”
+- “Quais foram as cinco maiores compras no crédito em dezembro? @house-bot”
 
-Responda à mensagem do bot com “E no débito?” para continuar. Só o autor
-da consulta pode usar aquele contexto. Cada resposta guarda até três trocas
-em memória por 15 minutos. Uma nova mensagem com o prefixo inicia outra conversa.
+O bot responde diretamente à mensagem que o chamou. Para continuar, use
+**Responder** na resposta dele e escreva “E no débito?”. Funciona mesmo se
+você desativar a menção na resposta. O bot usa até três trocas anteriores
+por 15 minutos, apenas para o autor da consulta. Respostas a mensagens mais
+antigas ou a consultas de outra pessoa iniciam uma conversa sem histórico.
 Quem tem acesso ao canal pode consultar os dados e ver as respostas.
 
 O servidor MCP do Dindin precisa estar habilitado. Configure `DINDIN_MCP_TOKEN`
