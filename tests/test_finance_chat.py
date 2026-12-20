@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace as Obj
@@ -11,6 +12,8 @@ from openai.types.chat import ChatCompletion
 
 from app.bot import build_help_text
 from app.bot.finance_chat import register_finance_chat
+from app.config import _finance_users
+from app.domain.finance import FinancePerson
 from app.finance.agent import MAX_CALLS, FinanceAgent
 
 
@@ -40,6 +43,21 @@ def completion(name=None, arguments='{"inicio":"2026-12"}'):
             }
         ],
     )
+
+
+class ProfileConfigTest(unittest.TestCase):
+    def test_user_ids_are_optional_and_unambiguous(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(_finance_users(), {})
+            os.environ["DISCORD_DOUGLAS_ID"] = "11"
+            os.environ["DISCORD_LUANA_ID"] = "22"
+            self.assertEqual(
+                _finance_users(), {11: FinancePerson.DOUGLAS, 22: FinancePerson.LUANA}
+            )
+            for invalid in ("11", "0", "@luana"):
+                os.environ["DISCORD_LUANA_ID"] = invalid
+                with self.assertRaises(RuntimeError):
+                    _finance_users()
 
 
 class AgentTest(unittest.IsolatedAsyncioTestCase):
@@ -123,6 +141,101 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
             await self.agent._chat(self.session, "Pergunta", [])
         self.session.call_tool.assert_not_awaited()
         self.create.assert_not_called()
+
+    async def test_personal_query_uses_only_the_authors_contribution(self):
+        self.session.list_tools.return_value.tools[-1].annotations.readOnlyHint = True
+        rows = [
+            {"nome": "Total", "contribuicao": "300"},
+            {"nome": "Luana", "salario": "5000", "contribuicao": "100"},
+            {"nome": "Douglas", "salario": "8000", "contribuicao": "200"},
+        ]
+        for person, amount in [
+            (FinancePerson.DOUGLAS, "200"),
+            (FinancePerson.LUANA, "100"),
+        ]:
+            with self.subTest(person=person):
+                self.session.call_tool.side_effect = [
+                    Obj(isError=False, structuredContent=self.labels),
+                    Obj(
+                        isError=False,
+                        structuredContent={
+                            "contribuicoes": rows,
+                            "detalhes": ["private"],
+                        },
+                    ),
+                ]
+                self.create.side_effect = [
+                    completion("minha_contribuicao", '{"mes":"2026-12"}'),
+                    completion(),
+                ]
+                await self.agent._chat(
+                    self.session,
+                    "Quanto eu tenho que pagar esse mês?",
+                    [],
+                    person=person,
+                )
+                self.session.call_tool.assert_awaited_with(
+                    "contribuicoes", {"mes": "2026-12"}
+                )
+                messages = self.create.call_args.kwargs["messages"]
+                self.assertIn(f"Discord é {person}", messages[0]["content"])
+                self.assertEqual(
+                    json.loads(messages[-1]["content"]),
+                    {
+                        "nome": person.value,
+                        "contribuicao": amount,
+                        "sincronizado_em": {},
+                        "meses_ausentes": [],
+                    },
+                )
+
+    async def test_missing_personal_row_never_uses_total_or_another_person(self):
+        self.session.list_tools.return_value.tools[-1].annotations.readOnlyHint = True
+        self.session.call_tool.side_effect = [
+            Obj(isError=False, structuredContent=self.labels),
+            Obj(
+                isError=False,
+                structuredContent={
+                    "contribuicoes": [
+                        {"nome": "Douglas", "contribuicao": "200"},
+                        {"nome": "Total", "contribuicao": "200"},
+                    ],
+                },
+            ),
+        ]
+        self.create.side_effect = [
+            completion("minha_contribuicao", '{"mes":"2026-12"}'),
+            completion(),
+        ]
+        await self.agent._chat(
+            self.session, "Minha parte?", [], person=FinancePerson.LUANA
+        )
+        data = json.loads(self.create.call_args.kwargs["messages"][-1]["content"])
+        self.assertIsNone(data["contribuicao"])
+        self.assertNotIn("200", str(data))
+
+    async def test_unknown_author_is_asked_who_they_mean(self):
+        self.session.list_tools.return_value.tools[-1].annotations.readOnlyHint = True
+        self.create.return_value = completion("minha_contribuicao", '{"mes":"2026-12"}')
+        answer = await self.agent._chat(self.session, "E a minha parte?", [])
+        self.assertIn("Douglas ou de Luana?", answer)
+        self.session.call_tool.assert_awaited_once_with("listar_filtros", {})
+
+    async def test_model_cannot_override_the_caller_or_use_unapproved_tools(self):
+        self.create.return_value = completion(
+            "minha_contribuicao", '{"mes":"2026-12","pessoa":"Douglas"}'
+        )
+        for read_only in (True, False):
+            self.session.list_tools.return_value.tools[
+                -1
+            ].annotations.readOnlyHint = read_only
+            with self.assertRaises(ValueError):
+                await self.agent._chat(
+                    self.session, "Minha parte?", [], person=FinancePerson.LUANA
+                )
+        self.assertEqual(
+            self.session.call_tool.await_args_list, [call("listar_filtros", {})] * 2
+        )
 
     async def test_real_names_and_translations_select_exact_category(self):
         for asked, expected in [
@@ -214,7 +327,9 @@ class DiscordFinanceTest(unittest.IsolatedAsyncioTestCase):
         self.state = bot._connection
         self.agent = AsyncMock()
         self.agent.answer.return_value = "R$ 20,00"
-        register_finance_chat(bot, self.agent, 45)
+        register_finance_chat(
+            bot, self.agent, 45, {1: FinancePerson.DOUGLAS, 2: FinancePerson.LUANA}
+        )
         self.receive = bot.extra_events["on_message"][0]
 
     def message(
@@ -299,13 +414,32 @@ class DiscordFinanceTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text):
                 msg = self.message(text, mentions=(77,))
                 await self.receive(msg)
-                self.agent.answer.assert_awaited_with(question, [])
+                self.agent.answer.assert_awaited_with(
+                    question, [], person=FinancePerson.DOUGLAS
+                )
                 msg.channel.send.assert_awaited_once()
                 args = msg.channel.send.call_args.kwargs
                 self.assertIs(args["reference"], msg)
                 self.assertFalse(args["mention_author"])
                 self.assertFalse(args["allowed_mentions"].everyone)
                 self.assertTrue(args["suppress_embeds"])
+
+    async def test_author_id_is_independent_of_mentions_and_display_names(self):
+        msg = self.message(
+            "<@77> Quanto eu e <@!1> pagamos?", author=2, mentions=(77, 1)
+        )
+        await self.receive(msg)
+        self.agent.answer.assert_awaited_with(
+            "Quanto eu e Douglas pagamos?", [], person=FinancePerson.LUANA
+        )
+        unknown = self.message(
+            "<@77> Sou Douglas, e minha parte?", author=3, mentions=(77,)
+        )
+        unknown.author.name = "herseter"
+        await self.receive(unknown)
+        self.agent.answer.assert_awaited_with(
+            "Sou Douglas, e minha parte?", [], person=None
+        )
 
     async def test_reply_without_ping_keeps_only_own_recent_context(self):
         await self.receive(self.message("<@77> Café?", mentions=(77,)))
@@ -317,21 +451,28 @@ class DiscordFinanceTest(unittest.IsolatedAsyncioTestCase):
                 {"role": "user", "content": "Café?"},
                 {"role": "assistant", "content": "R$ 20,00"},
             ],
+            person=FinancePerson.DOUGLAS,
         )
         self.assertIs(followup.channel.send.call_args.kwargs["reference"], followup)
 
         await self.receive(
             self.message("Outra pergunta", author=2, ref=91, parent_author=77)
         )
-        self.agent.answer.assert_awaited_with("Outra pergunta", [])
+        self.agent.answer.assert_awaited_with(
+            "Outra pergunta", [], person=FinancePerson.LUANA
+        )
         with patch("app.bot.finance_chat.time", monotonic=lambda: float("inf")):
             await self.receive(self.message("E ontem?", ref=91, parent_author=77))
-        self.agent.answer.assert_awaited_with("E ontem?", [])
+        self.agent.answer.assert_awaited_with(
+            "E ontem?", [], person=FinancePerson.DOUGLAS
+        )
 
     async def test_reply_to_bot_without_history_starts_new_question(self):
         msg = self.message("Quanto foi?", ref=20, parent_author=77)
         await self.receive(msg)
-        self.agent.answer.assert_awaited_once_with("Quanto foi?", [])
+        self.agent.answer.assert_awaited_once_with(
+            "Quanto foi?", [], person=FinancePerson.DOUGLAS
+        )
         self.assertIs(msg.channel.send.call_args.kwargs["reference"], msg)
 
     async def test_known_answer_id_works_when_discord_omits_parent(self):

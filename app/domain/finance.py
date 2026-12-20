@@ -1,8 +1,14 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 
 
 BRAZIL_TIMEZONE = timezone(timedelta(hours=-3))
+
+
+class FinancePerson(StrEnum):
+    DOUGLAS = "Douglas"
+    LUANA = "Luana"
 
 
 @dataclass(frozen=True)

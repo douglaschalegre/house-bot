@@ -33,6 +33,7 @@ No canal de finanças, mencione o bot selecionando `@house-bot` no Discord
 ou use **Responder** em uma mensagem dele. Escrever “Dindin” sozinho não ativa o agente.
 
 - “@house-bot quanto gastamos com as contas da casa este mês?”
+- “@house-bot quanto eu tenho que pagar este mês?”
 - “@house-bot quanto gastamos com assinaturas este mês?”
 - “Quais foram as cinco maiores compras no crédito em dezembro? @house-bot”
 
@@ -42,6 +43,16 @@ você desativar a menção na resposta. O bot usa até três trocas anteriores
 por 15 minutos, apenas para o autor da consulta. Respostas a mensagens mais
 antigas ou a consultas de outra pessoa iniciam uma conversa sem histórico.
 Quem tem acesso ao canal pode consultar os dados e ver as respostas.
+
+Para perguntas em primeira pessoa, configure `DISCORD_DOUGLAS_ID` e
+`DISCORD_LUANA_ID` no `.env` com os IDs numéricos das respectivas contas.
+O bot identifica o autor pelo ID, mesmo se o apelido mudar. Douglas é o dono
+da planilha. Esses vínculos não alteram as permissões do canal. Se a conta
+não tiver vínculo, o bot pergunta de quem é a contribuição.
+
+“Minha parte” corresponde à contribuição prevista para o autor no mês da
+planilha. A consulta pessoal envia ao modelo apenas a linha do autor, sem
+salários ou totais. A planilha não informa se cada pessoa já pagou a sua parte.
 
 O servidor MCP do Dindin precisa estar habilitado. Configure `DINDIN_MCP_TOKEN`
 nos dois serviços com o mesmo segredo exclusivo de leitura. Sem ele o bot mantém

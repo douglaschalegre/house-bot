@@ -61,6 +61,7 @@ def create_bot(settings: Settings) -> commands.Bot:
             bot,
             FinanceAgent(openai_client, settings.dindin_url, settings.dindin_mcp_token),
             FINANCE_CHANNEL_ID,
+            settings.finance_users,
         )
     register_lifecycle(
         bot,
