@@ -2,7 +2,7 @@ import json
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace as Obj
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import discord
 from discord.ext import commands
@@ -55,6 +55,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                 annotations=ToolAnnotations(readOnlyHint=read_only),
             )
             for name, read_only in [
+                ("listar_filtros", True),
                 ("consultar_gastos", True),
                 ("sync", True),
                 ("contribuicoes", False),
@@ -62,21 +63,41 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.session = AsyncMock()
         self.session.list_tools.return_value = Obj(tools=tools)
-        self.session.call_tool.return_value = Obj(
-            isError=False, structuredContent={"total_brl": "10.10"}
+        self.labels = {
+            "categorias": {
+                "House": ["Casa", "Contas da casa"],
+                "Food": ["Alimentação"],
+                "Pets": [],
+            },
+            "categorias_orcamento": ["House"],
+            "pagamentos": ["Pix"],
+        }
+        self.session.call_tool.side_effect = lambda name, args: Obj(
+            isError=False,
+            structuredContent=self.labels
+            if name == "listar_filtros"
+            else {"total_brl": "10.10"},
         )
 
     async def test_selected_mcp_tool_result_reaches_model_without_token(self):
         self.create.side_effect = [completion("consultar_gastos"), completion()]
         answer = await self.agent._chat(self.session, "Quanto?", [])
         self.assertIn("10,10", answer)
-        self.session.call_tool.assert_awaited_once_with(
-            "consultar_gastos", {"inicio": "2026-12"}
+        self.assertEqual(
+            self.session.call_tool.await_args_list,
+            [
+                call("listar_filtros", {}),
+                call("consultar_gastos", {"inicio": "2026-12"}),
+            ],
         )
+        first = self.create.call_args_list[0].kwargs["messages"]
+        self.assertEqual(first[-1]["role"], "tool")
+        self.assertEqual(json.loads(first[-1]["content"]), self.labels)
         args = self.create.call_args.kwargs
         self.assertFalse(args["store"])
         self.assertEqual(
-            [t["function"]["name"] for t in args["tools"]], ["consultar_gastos"]
+            [t["function"]["name"] for t in args["tools"]],
+            ["listar_filtros", "consultar_gastos"],
         )
         self.assertNotIn("private-test-token", str(args))
         result = args["messages"][-1]
@@ -84,21 +105,103 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(result["content"]), {"total_brl": "10.10"})
 
     async def test_unapproved_calls_and_invalid_arguments_never_reach_mcp(self):
-        for call in [
+        for invalid in [
             completion("sync"),
             completion("contribuicoes"),
             completion("consultar_gastos", "[]"),
         ]:
-            self.create.return_value = call
+            self.create.return_value = invalid
             with self.assertRaises(ValueError):
                 await self.agent._chat(self.session, "Pergunta", [])
+        self.assertEqual(
+            self.session.call_tool.await_args_list, [call("listar_filtros", {})] * 3
+        )
+
+    async def test_catalog_must_be_read_only(self):
+        self.session.list_tools.return_value.tools[0].annotations.readOnlyHint = False
+        with self.assertRaises(RuntimeError):
+            await self.agent._chat(self.session, "Pergunta", [])
         self.session.call_tool.assert_not_awaited()
+        self.create.assert_not_called()
+
+    async def test_real_names_and_translations_select_exact_category(self):
+        for asked, expected in [
+            ({"categoria": "contas da casa"}, {"categoria": "House"}),
+            ({"busca": "CONTAS DA CASA"}, {"categoria": "House"}),
+            ({"busca": "house"}, {"categoria": "House"}),
+            (
+                {"categoria": "Casa", "busca": "House", "secao": "fixos"},
+                {"categoria": "House", "secao": "fixos"},
+            ),
+            (
+                {"busca": "alimentacao", "pagamento": "Pix"},
+                {"categoria": "Food", "pagamento": "Pix"},
+            ),
+            ({"busca": "pets"}, {"categoria": "Pets"}),
+            ({"busca": "House Café"}, {"busca": "House Café"}),
+            ({"descricao": "House"}, {"descricao": "House"}),
+            (
+                {"categoria": "Food", "busca": "Café"},
+                {"categoria": "Food", "busca": "Café"},
+            ),
+        ]:
+            with self.subTest(asked=asked):
+                self.create.side_effect = [
+                    completion(
+                        "consultar_gastos", json.dumps({"inicio": "2026-12", **asked})
+                    ),
+                    completion(),
+                ]
+                term = (
+                    asked.get("categoria")
+                    or asked.get("busca")
+                    or asked.get("descricao")
+                )
+                await self.agent._chat(self.session, f"Quanto gastamos com {term}?", [])
+                actual = {"inicio": "2026-12", **expected}
+                self.session.call_tool.assert_awaited_with("consultar_gastos", actual)
+                sent_call = self.create.call_args.kwargs["messages"][-2]["tool_calls"][
+                    0
+                ]
+                self.assertEqual(json.loads(sent_call["function"]["arguments"]), actual)
+
+    async def test_does_not_quote_a_whole_category_for_a_specific_item(self):
+        self.create.return_value = completion(
+            "consultar_gastos", '{"inicio":"2026-12","categoria":"Food"}'
+        )
+        answer = await self.agent._chat(self.session, "Quanto gastamos com café?", [])
+        self.assertIn("categoria `Food`", answer)
+        self.assertIn("?", answer)
+        self.session.call_tool.assert_awaited_once_with("listar_filtros", {})
+
+    async def test_followup_can_use_a_category_from_the_previous_question(self):
+        self.create.side_effect = [
+            completion(
+                "consultar_gastos",
+                '{"inicio":"2026-12","categoria":"House","pagamento":"Pix"}',
+            ),
+            completion(),
+        ]
+        await self.agent._chat(
+            self.session,
+            "E no Pix?",
+            [{"role": "user", "content": "Quanto gastamos com as contas da casa?"}],
+        )
+        self.session.call_tool.assert_awaited_with(
+            "consultar_gastos",
+            {
+                "inicio": "2026-12",
+                "categoria": "House",
+                "pagamento": "Pix",
+            },
+        )
 
     async def test_bounded_calls_and_no_raw_errors(self):
         self.create.return_value = completion("consultar_gastos")
         with self.assertRaises(RuntimeError):
             await self.agent._chat(self.session, "Pergunta", [])
         self.assertEqual(self.session.call_tool.await_count, MAX_CALLS)
+        self.session.call_tool.side_effect = None
         self.session.call_tool.return_value = Obj(isError=True, content="sensitive")
         with self.assertRaisesRegex(RuntimeError, "^Finance query failed$"):
             await self.agent._chat(self.session, "Pergunta", [])

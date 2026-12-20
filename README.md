@@ -32,6 +32,7 @@ uv run python main.py
 No canal de finanças, mencione o bot selecionando `@house-bot` no Discord
 ou use **Responder** em uma mensagem dele. Escrever “Dindin” sozinho não ativa o agente.
 
+- “@house-bot quanto gastamos com as contas da casa este mês?”
 - “@house-bot quanto gastamos com assinaturas este mês?”
 - “Quais foram as cinco maiores compras no crédito em dezembro? @house-bot”
 
@@ -56,6 +57,15 @@ no mesmo host, suba primeiro o gateway do Dindin e adicione ao `.env` do bot
 conecta o bot à rede interna `dindin_finance` e define a origem do Dindin como
 `http://dindin-web:8080` dentro do contêiner, inclusive para `/sincronizar`.
 Mantenha a origem HTTPS em `DINDIN_URL` no arquivo para execuções fora do Docker.
+
+Antes de cada pergunta, o bot consulta `listar_filtros` no Dindin. Essa leitura
+conta no limite de seis consultas e dá ao modelo os nomes reais das categorias
+e formas de pagamento, com os termos em português conhecidos pelo Dindin.
+Por exemplo, “contas da casa” usa a categoria exata `House` em todas as seções.
+Uma compra com “House” no nome em outra categoria fica fora dessa soma.
+Para uma loja ou produto, use o nome completo. Quando uma busca não encontra
+lançamentos, o Dindin devolve o total em branco. Se uma compra e um estorno
+se anularem, o total líquido é zero.
 
 O agente consulta o PostgreSQL sincronizado. Para atualizar um mês ou importar
 um orçamento antigo, use `/sincronizar month:3 year:26` para março de 2026.
