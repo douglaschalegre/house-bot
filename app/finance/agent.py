@@ -108,8 +108,6 @@ def mentions_category(name: str, aliases: list[str], conversation: str) -> bool:
 
 async def run_tool(
     session: ClientSession,
-    messages: list[dict],
-    call_id: str,
     name: str,
     args: dict,
     *,
@@ -137,21 +135,14 @@ async def run_tool(
             "sincronizado_em": data.get("sincronizado_em", {}),
             "meses_ausentes": data.get("meses_ausentes", []),
         }
+    return data
+
+
+def tool_output(call_id: str, data: dict) -> dict:
     payload = json.dumps(data, ensure_ascii=False)
     if len(payload) > 16000:
         raise ValueError("Finance response too large")
-    call = {
-        "id": call_id,
-        "type": "function",
-        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
-    }
-    messages.extend(
-        [
-            {"role": "assistant", "tool_calls": [call]},
-            {"role": "tool", "tool_call_id": call_id, "content": payload},
-        ]
-    )
-    return data
+    return {"type": "function_call_output", "call_id": call_id, "output": payload}
 
 
 class FinanceAgent:
@@ -201,54 +192,52 @@ class FinanceAgent:
                 "description": "Quanto o autor deve contribuir para a casa no mês.",
                 "parameters": functions["contribuicoes"]["parameters"],
             }
+        # Preserve the optional filters and defaults in the MCP schemas.
+        tools = [
+            {"type": "function", **fn, "strict": False} for fn in functions.values()
+        ]
+        instructions = SYSTEM.format(
+            date=datetime.now(BRAZIL_TIMEZONE).date(),
+            person=person or "não identificado",
+        )
+        # Supply live labels before the model chooses its first financial query.
+        catalog = await run_tool(session, "listar_filtros", {})
         messages = [
-            {
-                "role": "system",
-                "content": SYSTEM.format(
-                    date=datetime.now(BRAZIL_TIMEZONE).date(),
-                    person=person or "não identificado",
-                ),
-            },
             *history,
             {"role": "user", "content": question},
+            {
+                "type": "function_call",
+                "call_id": "call_filters",
+                "name": "listar_filtros",
+                "arguments": "{}",
+            },
+            tool_output("call_filters", catalog),
         ]
-        # Supply live labels before the model chooses its first financial query.
-        catalog = await run_tool(
-            session, messages, "call_filters", "listar_filtros", {}
-        )
         conversation = "\n".join(m["content"] for m in history) + "\n" + question
         calls = 1
         while True:
             result = await asyncio.to_thread(
-                self.client.chat.completions.create,
-                model="gpt-4.1-mini",
-                messages=messages.copy(),
-                tools=[
-                    {"type": "function", "function": fn} for fn in functions.values()
-                ],
+                self.client.responses.create,
+                model="gpt-6-luna",
+                reasoning={"effort": "low"},
+                instructions=instructions,
+                input=messages.copy(),
+                tools=tools,
                 tool_choice="none" if calls == MAX_CALLS else "auto",
                 parallel_tool_calls=False,
                 store=False,
-                temperature=0,
-                max_tokens=650,
+                max_output_tokens=2048,
             )
-            choice = result.choices[0]
-            reply = choice.message
-            if (
-                choice.finish_reason == "stop"
-                and reply.content
-                and reply.content.strip()
-                and not reply.tool_calls
-            ):
-                return reply.content.strip()
-            if (
-                choice.finish_reason != "tool_calls"
-                or len(reply.tool_calls or []) != 1
-                or calls >= MAX_CALLS
-            ):
+            if result.status != "completed":
                 raise RuntimeError("Incomplete finance response")
-            call = reply.tool_calls[0]
-            fn = call.function
+            tool_calls = [
+                item for item in result.output if item.type == "function_call"
+            ]
+            if not tool_calls and result.output_text.strip():
+                return result.output_text.strip()
+            if len(tool_calls) != 1 or calls >= MAX_CALLS:
+                raise RuntimeError("Invalid finance response")
+            fn = tool_calls[0]
             args = json.loads(fn.arguments)
             if fn.name not in functions or not isinstance(args, dict):
                 raise ValueError("Invalid finance tool call")
@@ -257,6 +246,7 @@ class FinanceAgent:
             if fn.name == "consultar_gastos":
                 categories = catalog["categorias"]
                 args = spending_filters(args, categories)
+                fn.arguments = json.dumps(args, ensure_ascii=False)
                 category = args.get("categoria")
                 # A guess about a product's category cannot justify quoting its entire total.
                 if (
@@ -272,5 +262,8 @@ class FinanceAgent:
                         f"Você quer o total da categoria `{category}` ou só uma parte dela? "
                         "Se for uma compra específica, diga o nome do produto ou da loja."
                     )
-            await run_tool(session, messages, call.id, fn.name, args, person=person)
+            data = await run_tool(session, fn.name, args, person=person)
+            # Stateless tool turns must replay reasoning items alongside the call.
+            messages.extend(result.output)
+            messages.append(tool_output(fn.call_id, data))
             calls += 1

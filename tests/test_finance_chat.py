@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import discord
 from discord.ext import commands
 from mcp.types import Tool, ToolAnnotations
-from openai.types.chat import ChatCompletion
+from openai.types.responses import Response
 
 from app.bot import build_help_text
 from app.bot.finance_chat import register_finance_chat
@@ -18,30 +18,43 @@ from app.finance.agent import MAX_CALLS, FinanceAgent
 
 
 def completion(name=None, arguments='{"inicio":"2026-12"}'):
-    message = {"role": "assistant", "content": "Foi R$ 10,10."}
-    if name:
-        message = {
+    output = [
+        {
+            "type": "message",
+            "id": "msg_1",
             "role": "assistant",
-            "tool_calls": [
-                {
-                    "type": "function",
-                    "id": "call_1",
-                    "function": {"name": name, "arguments": arguments},
-                }
+            "status": "completed",
+            "content": [
+                {"type": "output_text", "text": "Foi R$ 10,10.", "annotations": []}
             ],
         }
-    return ChatCompletion(
-        id="answer",
-        model="test",
-        object="chat.completion",
-        created=1,
-        choices=[
+    ]
+    if name:
+        output = [
             {
-                "index": 0,
-                "finish_reason": "tool_calls" if name else "stop",
-                "message": message,
-            }
-        ],
+                "type": "reasoning",
+                "id": "rs_1",
+                "summary": [],
+                "encrypted_content": "opaque",
+            },
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": name,
+                "arguments": arguments,
+            },
+        ]
+    return Response(
+        id="resp_1",
+        model="test",
+        object="response",
+        status="completed",
+        created_at=1,
+        output=output,
+        parallel_tool_calls=False,
+        tool_choice="auto",
+        tools=[],
     )
 
 
@@ -63,7 +76,7 @@ class ProfileConfigTest(unittest.TestCase):
 class AgentTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         client = Mock()
-        self.create = client.with_options.return_value.chat.completions.create
+        self.create = client.with_options.return_value.responses.create
         self.agent = FinanceAgent(client, "https://dindin.test", "private-test-token")
         tools = [
             Tool(
@@ -108,19 +121,43 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                 call("consultar_gastos", {"inicio": "2026-12"}),
             ],
         )
-        first = self.create.call_args_list[0].kwargs["messages"]
-        self.assertEqual(first[-1]["role"], "tool")
-        self.assertEqual(json.loads(first[-1]["content"]), self.labels)
+        first = self.create.call_args_list[0].kwargs["input"]
+        self.assertEqual(first[-2]["name"], "listar_filtros")
+        self.assertEqual(first[-1]["call_id"], first[-2]["call_id"])
+        self.assertEqual(json.loads(first[-1]["output"]), self.labels)
+        for request in self.create.call_args_list:
+            self.assertEqual(request.kwargs["model"], "gpt-6-luna")
+            self.assertEqual(request.kwargs["reasoning"], {"effort": "low"})
+            self.assertFalse(request.kwargs["store"])
+            self.assertFalse(request.kwargs["parallel_tool_calls"])
+            self.assertNotIn("temperature", request.kwargs)
+            self.assertNotIn("max_tokens", request.kwargs)
         args = self.create.call_args.kwargs
-        self.assertFalse(args["store"])
         self.assertEqual(
-            [t["function"]["name"] for t in args["tools"]],
+            [t["name"] for t in args["tools"]],
             ["listar_filtros", "consultar_gastos"],
         )
+        self.assertTrue(all(t["strict"] is False for t in args["tools"]))
         self.assertNotIn("private-test-token", str(args))
-        result = args["messages"][-1]
-        self.assertEqual(result["tool_call_id"], "call_1")
-        self.assertEqual(json.loads(result["content"]), {"total_brl": "10.10"})
+        reasoning, tool_call, result = args["input"][-3:]
+        self.assertEqual(reasoning.encrypted_content, "opaque")
+        self.assertEqual(tool_call.call_id, "call_1")
+        self.assertEqual(result["type"], "function_call_output")
+        self.assertEqual(result["call_id"], tool_call.call_id)
+        self.assertEqual(json.loads(result["output"]), {"total_brl": "10.10"})
+
+    async def test_incomplete_or_parallel_outputs_are_not_used(self):
+        partial = completion()
+        partial.status = "incomplete"
+        parallel = completion("consultar_gastos")
+        parallel.output.append(completion("consultar_gastos").output[-1])
+        for invalid in [partial, parallel]:
+            self.create.return_value = invalid
+            with self.assertRaises(RuntimeError):
+                await self.agent._chat(self.session, "Quanto?", [])
+        self.assertEqual(
+            self.session.call_tool.await_args_list, [call("listar_filtros", {})] * 2
+        )
 
     async def test_unapproved_calls_and_invalid_arguments_never_reach_mcp(self):
         for invalid in [
@@ -177,10 +214,10 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                 self.session.call_tool.assert_awaited_with(
                     "contribuicoes", {"mes": "2026-12"}
                 )
-                messages = self.create.call_args.kwargs["messages"]
-                self.assertIn(f"Discord é {person}", messages[0]["content"])
+                request = self.create.call_args.kwargs
+                self.assertIn(f"Discord é {person}", request["instructions"])
                 self.assertEqual(
-                    json.loads(messages[-1]["content"]),
+                    json.loads(request["input"][-1]["output"]),
                     {
                         "nome": person.value,
                         "contribuicao": amount,
@@ -210,7 +247,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         await self.agent._chat(
             self.session, "Minha parte?", [], person=FinancePerson.LUANA
         )
-        data = json.loads(self.create.call_args.kwargs["messages"][-1]["content"])
+        data = json.loads(self.create.call_args.kwargs["input"][-1]["output"])
         self.assertIsNone(data["contribuicao"])
         self.assertNotIn("200", str(data))
 
@@ -273,10 +310,8 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
                 await self.agent._chat(self.session, f"Quanto gastamos com {term}?", [])
                 actual = {"inicio": "2026-12", **expected}
                 self.session.call_tool.assert_awaited_with("consultar_gastos", actual)
-                sent_call = self.create.call_args.kwargs["messages"][-2]["tool_calls"][
-                    0
-                ]
-                self.assertEqual(json.loads(sent_call["function"]["arguments"]), actual)
+                sent_call = self.create.call_args.kwargs["input"][-2]
+                self.assertEqual(json.loads(sent_call.arguments), actual)
 
     async def test_does_not_quote_a_whole_category_for_a_specific_item(self):
         self.create.return_value = completion(
@@ -314,6 +349,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.agent._chat(self.session, "Pergunta", [])
         self.assertEqual(self.session.call_tool.await_count, MAX_CALLS)
+        self.assertEqual(self.create.call_args.kwargs["tool_choice"], "none")
         self.session.call_tool.side_effect = None
         self.session.call_tool.return_value = Obj(isError=True, content="sensitive")
         with self.assertRaisesRegex(RuntimeError, "^Finance query failed$"):

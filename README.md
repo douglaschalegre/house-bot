@@ -59,7 +59,8 @@ nos dois serviços com o mesmo segredo exclusivo de leitura. Sem ele o bot mant�
 os comandos antigos e deixa o chat desabilitado. A conexão usa `DINDIN_URL` e
 `/api/v1/finance/mcp/` na rede privada. O Housebot faz as consultas e envia à
 OpenAI a pergunta, o contexto e os resultados das ferramentas, que podem incluir
-dados financeiros pessoais. Cada pergunta gera chamadas pagas com `gpt-4.1-mini`
+dados financeiros pessoais. O agente usa o modelo `gpt-6-luna` pela Responses API
+com `reasoning.effort` em `low` e `store=false`. Cada pergunta gera chamadas pagas
 e permite até seis consultas MCP. A chave da OpenAI fica no Housebot.
 
 No userver, o Tailscale Serve recebe tráfego da tailnet. Para os contêineres
