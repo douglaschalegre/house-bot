@@ -13,8 +13,10 @@ from openai import OpenAI
 
 from app.config import Settings
 from app.database import Database
+from app.finance.agent import FinanceAgent
 from app.finance.service import FinanceService, FinanceSheetReader
 from app.finance.sync_client import FinanceSyncClient
+from app.bot.finance_chat import register_finance_chat
 from app.bot.finance_commands import register_finance_commands
 from app.bot.lifecycle import register_lifecycle
 from app.bot.shopping_commands import register_shopping_commands
@@ -55,6 +57,12 @@ def create_bot(settings: Settings) -> commands.Bot:
     register_finance_commands(
         bot, finance_service, FinanceSyncClient(settings.dindin_url, settings.dindin_sync_token)
     )
+    if settings.dindin_mcp_token:
+        register_finance_chat(
+            bot,
+            FinanceAgent(openai_client, settings.dindin_url, settings.dindin_mcp_token),
+            FINANCE_CHANNEL_ID,
+        )
     register_lifecycle(
         bot,
         scheduler,
@@ -63,7 +71,7 @@ def create_bot(settings: Settings) -> commands.Bot:
         FINANCE_CHANNEL_ID,
     )
     _register_shopping_list_reset_command(bot, shopping_store)
-    _register_help_command(bot)
+    _register_help_command(bot, chat_enabled=bool(settings.dindin_mcp_token))
     return bot
 
 
@@ -103,14 +111,14 @@ def _register_shopping_list_reset_command(
         )
 
 
-def _register_help_command(bot: commands.Bot) -> None:
+def _register_help_command(bot: commands.Bot, *, chat_enabled: bool) -> None:
     @bot.tree.command(name="help", description="Shows all available slash commands.")
     async def help_command(interaction: discord.Interaction) -> None:
-        await interaction.response.send_message(build_help_text())
+        await interaction.response.send_message(build_help_text(chat_enabled=chat_enabled))
 
 
-def build_help_text() -> str:
-    return """
+def build_help_text(*, chat_enabled: bool = False) -> str:
+    text = """
 **Available Slash Commands:**
 
 `/dindin`
@@ -145,3 +153,10 @@ Organizes the shopping list using GPT-4.
 `/help`
 Shows this help message.
 """
+    if chat_enabled:
+        text += """
+**Conversa no canal de finanças**
+Escreva `Dindin, quanto gastamos com assinaturas este mês?` ou mencione o bot.
+Responda à mensagem em até 15 minutos para continuar. A consulta usa a OpenAI.
+"""
+    return text

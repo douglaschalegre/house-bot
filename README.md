@@ -27,6 +27,33 @@ uv sync
 uv run python main.py
 ```
 
+## Conversa com o Dindin
+
+No canal de finanças, comece com `Dindin,` ou mencione o bot.
+
+- “Dindin, quanto gastamos com assinaturas este mês?”
+- “Dindin, compare os gastos por categoria de julho a novembro de 2026.”
+- “Dindin, quais foram as cinco maiores compras no crédito em dezembro?”
+
+Responda à mensagem do bot com “E no débito?” para continuar. Só o autor
+da consulta pode usar aquele contexto. Cada resposta guarda até três trocas
+em memória por 15 minutos. Uma nova mensagem com o prefixo inicia outra conversa.
+Quem tem acesso ao canal pode consultar os dados e ver as respostas.
+
+O servidor MCP do Dindin precisa estar habilitado. Configure `DINDIN_MCP_TOKEN`
+nos dois serviços com o mesmo segredo exclusivo de leitura. Sem ele o bot mantém
+os comandos antigos e deixa o chat desabilitado. A conexão usa `DINDIN_URL` e
+`/api/v1/finance/mcp/` na rede privada. O Housebot faz as consultas e envia à
+OpenAI a pergunta, o contexto e os resultados das ferramentas, que podem incluir
+dados financeiros pessoais. Cada pergunta gera chamadas pagas com `gpt-4.1-mini`
+e permite até seis consultas MCP. A chave da OpenAI fica no Housebot.
+
+O agente consulta o PostgreSQL sincronizado. Para atualizar um mês ou importar
+um orçamento antigo, use `/sincronizar month:3 year:26` para março de 2026.
+O mês é o da planilha da fatura e pode incluir compras de outras datas.
+Os totais da planilha podem diferir da soma de lançamentos individuais, que
+exclui reservas e subtotais.
+
 ## Lista da feira por áudio
 
 Envie uma mensagem de voz ou um arquivo de áudio no `#feira`. Por exemplo:
