@@ -14,5 +14,7 @@ tmp/
 
 credentials.json
 data/
+artifacts/
+.venv/
 
 /target/

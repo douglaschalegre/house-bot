@@ -1,6 +1,5 @@
 """Small loopback peer for the Discord gateway, interaction REST API and Dindin."""
 
-import json
 from contextlib import asynccontextmanager
 
 from aiohttp import web
@@ -13,10 +12,7 @@ GUILD = {"id": "30", "name": "test", "channels": [CHANNEL]}
 
 
 def reply(payload):
-    # discord.py 2.5 checks the exact Content-Type, without charset.
-    return web.Response(
-        body=json.dumps(payload).encode(), content_type="application/json"
-    )
+    return web.json_response(payload)
 
 
 def message(content, *, channel=SHOPPING, author=USER):
@@ -57,7 +53,7 @@ class Gateway:
                 await ws.send_json({"op": 11, "d": None})
             elif op == 2:
                 ready = {
-                    "session_id": "bench",
+                    "session_id": "test",
                     "resume_gateway_url": f"ws://{request.host}",
                     "user": BOT,
                     "guilds": [GUILD],
@@ -106,35 +102,17 @@ class Gateway:
 
 
 @asynccontextmanager
-async def simulator(gateway=None):
-    gateway = gateway or Gateway()
+async def simulator(gateway):
     app = web.Application()
     app.router.add_get("/", gateway.connect)
     app.router.add_get(
         f"/channels/{SHOPPING}", lambda _: reply(dict(CHANNEL, guild_id="30"))
     )
-    app.router.add_get("/users/@me", lambda _: reply(BOT))
-    app.router.add_get(
-        "/oauth2/applications/@me",
-        lambda _: reply(
-            {
-                "id": "10",
-                "name": "test",
-                "description": "",
-                "owner": USER,
-                "icon": None,
-                "bot_public": False,
-                "bot_require_code_grant": False,
-                "verify_key": "",
-            }
-        ),
-    )
     app.router.add_put("/applications/10/guilds/30/commands", gateway.register)
     app.router.add_post("/interactions/{id}/{token}/callback", gateway.callback)
     app.router.add_post("/webhooks/10/{token}", gateway.followup)
     app.router.add_post("/api/v1/finance/sync", gateway.sync)
-    if hasattr(gateway, "extra_routes"):
-        gateway.extra_routes(app.router)
+    gateway.extra_routes(app.router)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:

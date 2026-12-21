@@ -3,7 +3,14 @@
 Bot doméstico do Discord em Rust. Um único processo mantém a conexão com o
 gateway, registra oito comandos na guilda e envia o relatório financeiro no
 dia 5, à meia-noite em UTC−3. A feira e o Dindin usam o PostgreSQL existente.
-O bot cria e altera somente `shopping_state` e `shopping_items`.
+No banco `house`, o bot mantém `house_bot.shopping_state` e
+`house_bot.shopping_items` e lê `dindin.finance_snapshots` para os relatórios.
+O Compose anuncia `DATABASE_SCHEMA=house_bot` ao painel de backups. As finanças
+ficam no escopo do Dindin. As consultas usam nomes completos de tabelas.
+
+Em uma instalação antiga, pare o bot, a API e o worker financeiro e aplique
+`backend/migrations/house-schemas.up.sql` do Dindin no banco compartilhado
+antes de subir as imagens novas.
 
 ## Configuração e desenvolvimento
 
@@ -30,9 +37,23 @@ A inicialização normal abre conexões reais e sincroniza os comandos.
 Execute `./target/release/house-bot` somente se a mesma identidade estiver livre.
 Nunca inicie uma segunda instância junto do contêiner.
 
-O [teste de integração e benchmark](poc-rust/README.md) usa um PostgreSQL
-descartável e simula Discord, Google, Dindin e OpenAI. A referência Python
-fica em `poc-rust/python` para comparação. Ela não entra na imagem Docker.
+### Teste de integração
+
+O [simulador](tests/integration/verify.py) usa o bot Rust com Discord, Google,
+Dindin e OpenAI locais e um PostgreSQL descartável. Não lê o arquivo de
+configuração do bot. Execute na raiz, em Linux ou macOS, sem privilégios de
+root, com Python 3.12, OpenSSL, `initdb`, `pg_ctl` e `psql` no PATH.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install 'aiohttp>=3.10,<4'
+cargo build --locked --example replay
+.venv/bin/python tests/integration/verify.py
+```
+
+O teste verifica os oito comandos, o histórico da feira após zerar a lista,
+áudios, falhas de sincronização, consultas MCP, isolamento do chat por autor
+e entrega do relatório mensal. Os casos de erro do chat são intencionais.
 
 ## Conversa com o Dindin
 

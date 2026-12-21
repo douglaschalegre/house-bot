@@ -21,7 +21,7 @@ Use an agreed import period and the intended private Dindin environment. Capture
 
 Require `Finance data synchronized for MM/YY at ...` and a newly committed matching `synced_at` value in the database. Invoke `/historico` for the same period to prove the user's subsequent read sees the imported snapshot. A reply alone does not prove commit. For default/partial options, compare the effective period against the current Brazil-time month/year.
 
-Conflict and uncertainty paths require genuine observed conditions or labelled boundary integration evidence from `poc-rust/verify.py`; never manufacture failures against a shared production import. After an unconfirmed result, inspect the last-sync timestamp before retrying because the original import may still finish.
+Conflict and uncertainty paths require genuine observed conditions or labelled boundary integration evidence from `tests/integration/verify.py`; never manufacture failures against a shared production import. After an unconfirmed result, inspect the last-sync timestamp before retrying because the original import may still finish.
 
 ## Gotchas
 

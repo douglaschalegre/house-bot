@@ -101,7 +101,7 @@ impl Settings {
             "Invalid simulator credentials"
         );
         ensure!(
-            self.db.get_user() == Some("bench")
+            self.db.get_user() == Some("integration")
                 && matches!(self.db.get_hosts(),[tokio_postgres::config::Host::Unix(path)] if path.to_string_lossy().starts_with("/tmp/hb-")),
             "Expected private simulator database"
         );

@@ -114,7 +114,7 @@ const UNCONFIRMED: &str = "Dindin did not confirm completion. The import may sti
 impl Bot {
     async fn snapshot(&self, period: &Period, detailed: bool) -> Result<Option<String>> {
         let Some(row)=self.pool.get().await?.query_opt(
-            "SELECT summary_rows,detail_rows,synced_at FROM finance_snapshots WHERE month=$1 AND year=$2",
+            "SELECT summary_rows,detail_rows,synced_at FROM dindin.finance_snapshots WHERE month=$1 AND year=$2",
             &[&period.month,&period.year]).await? else {return Ok(None)};
         let summary: Value = serde_json::from_str(row.try_get(0)?)?;
         let details: Value = serde_json::from_str(row.try_get(1)?)?;

@@ -5,9 +5,9 @@ description: Verify house-bot through real Discord messages and slash commands, 
 
 # Verify house-bot
 
-Status: draft, awaiting live Discord proof for the Rust bot. The historical Python checks under `artifacts/verify-house-bot/creation/` do not prove the current deployment.
+Status: draft, awaiting live Discord proof for the Rust bot.
 
-The primary interface is Discord. Run `cargo test --release --locked` for local checks. For a disposable PostgreSQL cluster and simulated services, follow `poc-rust/README.md` and run `poc-rust/verify.py`. These checks are partial integration evidence. A live proof requires an actual Discord interaction.
+The primary interface is Discord. Run `cargo test --release --locked` for local checks. For a disposable PostgreSQL cluster and simulated services, follow `README.md#teste-de-integração` and run `tests/integration/verify.py`. These checks are partial integration evidence. A live proof requires an actual Discord interaction.
 
 ## Launch
 

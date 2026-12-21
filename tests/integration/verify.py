@@ -5,18 +5,16 @@ import json
 import os
 
 from aiohttp import web
-from bench import PROGRAMS, cluster, expect, replay_env
 from gateway import BOT, Gateway, command, message, reply, simulator
-from sqlalchemy import text
-from workload import CURRENT
+from support import CURRENT, REPLAY, cluster, expect, replay_env
 
 FINANCE = "1328396082375295078"
 
 
 class Services(Gateway):
-    def __init__(self, db):
+    def __init__(self, sql):
         super().__init__()
-        self.db = db
+        self.sql = sql
         self.posts = []
         self.calls = []
         self.models = []
@@ -60,8 +58,8 @@ class Services(Gateway):
         if self.sync_status != 200:
             return web.Response(status=self.sync_status)
         if self.restore:
-            with self.db.engine.begin() as conn:
-                conn.execute(text("INSERT INTO finance_snapshots SELECT * FROM saved"))
+            self.sql("INSERT INTO dindin.finance_snapshots SELECT * FROM saved")
+            self.restore = False
         return result
 
     async def transcribe(self, request):
@@ -175,7 +173,7 @@ class Services(Gateway):
 
     async def drive(self, request):
         assert request.headers["Authorization"] == "Bearer fake-google"
-        assert f"Expenses {CURRENT.month}/{CURRENT.year}" in request.query["q"]
+        assert f"Expenses {CURRENT:%m/%y}" in request.query["q"]
         return reply({"files": [{"id": "book"}]})
 
     async def cells(self, request):
@@ -212,9 +210,10 @@ async def check(s, port, proc):
             },
         }
     )
-    with s.db.engine.begin() as conn:
-        conn.execute(text("CREATE TABLE saved AS SELECT * FROM finance_snapshots"))
-        conn.execute(text("DELETE FROM finance_snapshots"))
+    s.sql(
+        "CREATE TABLE saved AS TABLE dindin.finance_snapshots; "
+        "DELETE FROM dindin.finance_snapshots"
+    )
     for status, fragment in [
         (409, "already synchronizing"),
         (504, "did not confirm"),
@@ -230,6 +229,15 @@ async def check(s, port, proc):
     s.restore = True
     assert "Sheet: Expenses" in (await send(command("dindin")))[-1][1]
     assert not any(r[0] == "sync" for r in await send(command("dindin")))
+
+    assert "Café" in (await send(command("detalhado")))[-1][1]
+    history = (await send(command("historico", month=3, year=24)))[-1][1]
+    assert "03/24" in history and "29/02/2024 23:30:00" in history
+    assert (
+        "not synchronized" in (await send(command("historico", month=1, year=7)))[-1][1]
+    )
+    sync = await send(command("sincronizar", month=3, year=24))
+    assert ("sync", "2024-03") in sync and "synchronized for 03/24" in sync[-1][1]
 
     audio = {
         "filename": "voice.ogg",
@@ -251,6 +259,31 @@ async def check(s, port, proc):
     items = (await send(command("lista")))[0][1]
     assert items.count("maçãs") == 1 and "caption" not in items
     assert "Sorted Shopping List" in (await send(command("ordenar")))[-1][1]
+
+    for event in (
+        message("ignore", channel="99"),
+        message("ignore", author=BOT),
+        message("!teste"),
+        message("[ ! ] aviso"),
+        message("  "),
+    ):
+        await send(event)
+    groceries = [f"{i} café, feijão e maçãs 🍎 para a semana" for i in range(48)]
+    await send(message("  \r\n\n".join(groceries)))
+    parts = await send(command("lista"))
+    assert len(parts) == 2
+    assert "".join(text.split("```\n", 1)[1][:-4] for _, text in parts) == "\n".join(
+        f"- {item}" for item in ["2 kg de maçãs", *groceries]
+    )
+    assert "list_id 2" in (await send(command("zerar")))[0][1]
+    assert "empty" in (await send(command("lista")))[0][1]
+    assert (
+        s.sql("SELECT count(*) FROM house_bot.shopping_items WHERE list_id=1") == "49"
+    )
+    assert (
+        s.sql("SELECT value FROM house_bot.shopping_state WHERE key='current_list_id'")
+        == "2"
+    )
 
     def chat(question, **fields):
         return dict(message(question, channel=FINANCE), mentions=[BOT], **fields)
@@ -292,13 +325,13 @@ async def check(s, port, proc):
 async def main():
     if not __debug__:
         raise RuntimeError("Run verification without -O")
-    with cluster(False) as (socket, db):
-        async with simulator(Services(db)) as (s, port):
+    with cluster() as (socket, sql):
+        async with simulator(Services(sql)) as (s, port):
             env = {"PATH": os.environ["PATH"], **replay_env(port, socket)}
 
             async def start(*args):
                 return await asyncio.create_subprocess_exec(
-                    *PROGRAMS["rust"],
+                    REPLAY,
                     str(port),
                     *args,
                     cwd=socket,

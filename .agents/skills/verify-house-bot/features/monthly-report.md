@@ -18,7 +18,7 @@ Open finance channel `1328396082375295078` when the report is scheduled. There i
 
 Observe the real scheduled event on day 5 and capture the channel before/after, report timestamp, and startup log for the same process. Compare the rendered current-month summary to Google Sheets range `M6:O8`. Require one `@everyone` report containing `Sheet: Expenses MM/YY`, names, and contribution values in the expected channel.
 
-For a run outside the scheduled date, record this feature as unverified live. `src/google.rs` tests date calculation and `poc-rust/verify.py` checks a simulated delivery. Calling the job function directly or changing the machine clock is not the normal user path. Reconnection coverage needs a controlled dedicated environment with logs demonstrating no second scheduler start or slash sync.
+For a run outside the scheduled date, record this feature as unverified live. `src/google.rs` tests date calculation and `tests/integration/verify.py` checks a simulated delivery. Calling the job function directly or changing the machine clock is not the normal user path. Reconnection coverage needs a controlled dedicated environment with logs demonstrating no second scheduler start or slash sync.
 
 ## Gotchas
 
